@@ -1,12 +1,17 @@
 // ============================================================
-//  Geometric Image Processor — C++17, zero external dependencies
-//  Compile: g++ -std=c++17 -O2 -Wall -o geom main.cpp
+//  Geometric Image Processor — C++17
+//  Algoritmos: implementados desde cero  (sin OpenCV)
+//  Visualizacion: OpenCV solo para display
+//  Compile:
+//    g++ -std=c++17 -O2 -Wall -o geom main.cpp \
+//        $(pkg-config --cflags --libs opencv4)
 // ============================================================
 #include <iostream>
 #include <fstream>
 #include <vector>
 #include <cmath>
 #include <string>
+#include <opencv2/opencv.hpp>
 
 using namespace std;
 
@@ -602,6 +607,117 @@ Image generateTestImage() {
 }
 
 // ════════════════════════════════════════════════════════════
+//  Visualizacion con OpenCV  (solo display, ningun algoritmo aqui)
+// ════════════════════════════════════════════════════════════
+
+static const string WIN = "Procesador Geometrico de Imagenes";
+
+// Convierte Image → cv::Mat 8-bit gris, escala para comodidad y muestra
+static void showImage(const Image& img, const string& label = "") {
+    if (img.width <= 0 || img.height <= 0) return;
+
+    // 1. Convertir nuestra Image a cv::Mat escala de grises
+    cv::Mat gray(img.height, img.width, CV_8UC1);
+    for (int r = 0; r < img.height; ++r)
+        for (int c = 0; c < img.width; ++c)
+            gray.at<uchar>(r, c) = (uchar)mymax(0, mymin(255, img.pixels[r][c]));
+
+    // 2. Escalar para visualizacion comoda (minimo 500 px de ancho)
+    double sc = mymax(1.0, 500.0 / img.width);
+    cv::Mat display;
+    cv::resize(gray, display, cv::Size(), sc, sc,
+               sc > 1.0 ? cv::INTER_NEAREST : cv::INTER_LINEAR);
+
+    // 3. Pasar a BGR para poder dibujar texto en color
+    cv::Mat bgr;
+    cv::cvtColor(display, bgr, cv::COLOR_GRAY2BGR);
+
+    // 4. Etiqueta de operacion en la esquina inferior izquierda
+    if (!label.empty())
+        cv::putText(bgr, label, {8, bgr.rows - 8},
+                    cv::FONT_HERSHEY_SIMPLEX, 0.55,
+                    cv::Scalar(0, 220, 0), 1, cv::LINE_AA);
+
+    cv::imshow(WIN, bgr);
+    cout << "  [Ventana actualizada: \"" << label
+         << "\" — presiona cualquier tecla en la ventana para continuar]\n";
+    cv::waitKey(0);
+}
+
+// Muestra la imagen con anotaciones de figuras detectadas:
+//   rectangulos verdes = bounding box,  cruces rojas = centroide,
+//   texto amarillo = indice + clase
+static void showFiguresOverlay(const Image& src) {
+    if (src.width <= 0 || src.height <= 0) return;
+
+    // ── BFS para colectar datos (igual logica que detectFigures) ──
+    struct Fig { int minR,maxR,minC,maxC; double cx,cy,circ; string tipo; };
+    vector<Fig> figs;
+    int W = src.width, H = src.height;
+    vector<vector<bool>> vis(H, vector<bool>(W, false));
+    static const int DR[4] = {-1,1,0,0};
+    static const int DC[4] = { 0,0,-1,1};
+
+    for (int sr = 0; sr < H; ++sr) {
+        for (int sc2 = 0; sc2 < W; ++sc2) {
+            if (vis[sr][sc2] || src.pixels[sr][sc2] >= 128) continue;
+            vector<int> q; q.push_back(sr*W+sc2); vis[sr][sc2]=true;
+            int head=0, minR=H,maxR=0,minC=W,maxC=0, area=0, perim=0;
+            double sumR=0, sumC=0;
+            while (head < (int)q.size()) {
+                int code=q[head++], row=code/W, col=code%W;
+                ++area; sumR+=row; sumC+=col;
+                minR=mymin(minR,row); maxR=mymax(maxR,row);
+                minC=mymin(minC,col); maxC=mymax(maxC,col);
+                bool bnd=false;
+                for (int d=0;d<4;++d) {
+                    int nr=row+DR[d], nc=col+DC[d];
+                    if (nr<0||nr>=H||nc<0||nc>=W||src.pixels[nr][nc]>=128) bnd=true;
+                    else if (!vis[nr][nc]) { vis[nr][nc]=true; q.push_back(nr*W+nc); }
+                }
+                if (bnd) ++perim;
+            }
+            if (area < 4) continue;
+            double centX=sumC/area, centY=sumR/area;
+            double circ=(perim>0) ? 4.0*PI*area/((double)perim*perim) : 0.0;
+            int bbW=maxC-minC+1, bbH=maxR-minR+1;
+            string tipo = (circ>0.85) ? "Circulo" :
+                          (myabs(bbW-bbH)<(int)(0.5*mymax(bbW,bbH))) ? "Rect/Cuad" : "Otro";
+            figs.push_back({minR,maxR,minC,maxC,centX,centY,circ,tipo});
+        }
+    }
+
+    // ── Construir imagen escalada en color ──
+    cv::Mat gray(H, W, CV_8UC1);
+    for (int r=0;r<H;++r)
+        for (int c=0;c<W;++c)
+            gray.at<uchar>(r,c)=(uchar)mymax(0,mymin(255,src.pixels[r][c]));
+    double sc = mymax(1.0, 500.0/W);
+    cv::Mat scaled, bgr;
+    cv::resize(gray, scaled, cv::Size(), sc, sc,
+               sc>1.0?cv::INTER_NEAREST:cv::INTER_LINEAR);
+    cv::cvtColor(scaled, bgr, cv::COLOR_GRAY2BGR);
+
+    // ── Dibujar anotaciones ──
+    for (int i=0; i<(int)figs.size(); ++i) {
+        auto& f = figs[i];
+        cv::Point pt1((int)(f.minC*sc), (int)(f.minR*sc));
+        cv::Point pt2((int)(f.maxC*sc), (int)(f.maxR*sc));
+        cv::Point cen((int)(f.cx*sc),   (int)(f.cy*sc));
+        cv::rectangle(bgr, pt1, pt2, {0,255,0}, 1);                 // bbox verde
+        cv::drawMarker(bgr, cen, {0,0,255}, cv::MARKER_CROSS, 12, 2); // centroide rojo
+        string lbl = to_string(i+1)+": "+f.tipo;
+        cv::putText(bgr, lbl, {pt1.x, mymax(12,pt1.y-4)},
+                    cv::FONT_HERSHEY_SIMPLEX, 0.45, {0,220,255}, 1, cv::LINE_AA);
+    }
+
+    cv::imshow(WIN, bgr);
+    cout << "  [" << figs.size()
+         << " figura(s) marcada(s) — presiona cualquier tecla en la ventana]\n";
+    cv::waitKey(0);
+}
+
+// ════════════════════════════════════════════════════════════
 //  Helpers de menu compartidos
 // ════════════════════════════════════════════════════════════
 
@@ -686,9 +802,11 @@ static void menuImagen(Image& img) {
             } else {
                 img = loadPGM(fn);
             }
+            showImage(img, "Imagen cargada  " + to_string(img.width) + "x" + to_string(img.height));
         } else if (op == 2) {
             if (!ensureLoaded(img)) { cout << "\n"; continue; }
             printImageASCII(img);
+            showImage(img, "Preview");
         } else if (op == 3) {
             if (!ensureLoaded(img)) { cout << "\n"; continue; }
             string fn; cout << "  Nombre del archivo de salida: "; cin >> fn;
@@ -783,6 +901,8 @@ static void menuModulo2(Image& img) {
             cout << "  Color (0-255):    "; cin >> color;
             bresenham(img, {x1, y1}, {x2, y2}, color);
             cout << "  Linea dibujada.\n";
+            showImage(img, "Bresenham: (" + to_string((int)x1) + "," + to_string((int)y1)
+                           + ") -> (" + to_string((int)x2) + "," + to_string((int)y2) + ")");
 
         } else if (op == 2) {
             Point2D p, a, b;
@@ -814,6 +934,7 @@ static void menuModulo2(Image& img) {
             detectEdges(img, dst, threshold);
             img = dst;
             cout << "  Bordes detectados. Imagen reemplazada.\n";
+            showImage(img, "Deteccion de bordes  umbral=" + to_string(threshold));
 
         } else {
             cout << "  [Error] Opcion invalida.\n";
@@ -845,6 +966,7 @@ static void menuModulo3(Image& img) {
             int color; cout << "  Color (0-255): "; cin >> color;
             drawPolygon(img, poly, color);
             cout << "  Contorno dibujado.\n";
+            showImage(img, "Contorno del poligono  (" + to_string((int)poly.size()) + " vertices)");
 
         } else if (op == 2) {
             if (!ensureLoaded(img)) { cout << "\n"; continue; }
@@ -854,6 +976,8 @@ static void menuModulo3(Image& img) {
             fillPolygon(img, poly, color);
             drawPolygon(img, poly, color);
             cout << "  Poligono rellenado.\n";
+            showImage(img, "Scanline fill  (" + to_string((int)poly.size()) + " vertices)  area=" +
+                           to_string((int)polygonArea(poly)) + "px2");
 
         } else if (op == 3) {
             vector<Point2D> poly = readPolygon();
@@ -898,6 +1022,8 @@ static void menuModulo4(Image& img) {
             cout << "  Color (0-255):  "; cin >> color;
             drawCircle(img, {cx, cy}, r, color);
             cout << "  Circulo dibujado.\n";
+            showImage(img, "Circulo  centro=(" + to_string((int)cx) + "," + to_string((int)cy)
+                           + ")  r=" + to_string(r));
 
         } else if (op == 2) {
             if (!ensureLoaded(img)) { cout << "\n"; continue; }
@@ -908,6 +1034,8 @@ static void menuModulo4(Image& img) {
             cout << "  Color (0-255):  "; cin >> color;
             drawEllipse(img, {cx, cy}, rx, ry, color);
             cout << "  Elipse dibujada.\n";
+            showImage(img, "Elipse  centro=(" + to_string((int)cx) + "," + to_string((int)cy)
+                           + ")  rx=" + to_string(rx) + "  ry=" + to_string(ry));
 
         } else if (op == 3) {
             Point2D p, center; double r;
@@ -925,9 +1053,18 @@ static void menuModulo4(Image& img) {
             cout << "  Vertice B (x y): "; cin >> B.x >> B.y;
             cout << "  Vertice C (x y): "; cin >> C.x >> C.y;
             Circle cc = circumscribedCircle(A, B, C);
-            if (cc.r > 0)
+            if (cc.r > 0) {
                 cout << "  Centro = (" << cc.center.x << ", " << cc.center.y << ")\n"
                      << "  Radio  = " << cc.r << "\n";
+                // Visualizar: dibujar el triangulo y el circulo sobre la imagen si existe
+                if (img.width > 0) {
+                    Image tmp = img;
+                    vector<Point2D> tri = {A, B, C};
+                    drawPolygon(tmp, tri, 80);
+                    drawCircle(tmp, cc.center, (int)cc.r, 80);
+                    showImage(tmp, "Circulo circunscrito  r=" + to_string((int)cc.r));
+                }
+            }
 
         } else {
             cout << "  [Error] Opcion invalida.\n";
@@ -957,6 +1094,7 @@ static void menuModulo5(Image& img) {
             cout << "  Desplazamiento tx ty: "; cin >> tx >> ty;
             img = applyTransformToImage(img, makeTranslation(tx, ty));
             cout << "  Traslacion aplicada.\n";
+            showImage(img, "Traslacion  tx=" + to_string((int)tx) + "  ty=" + to_string((int)ty));
 
         } else if (op == 2) {
             if (!ensureLoaded(img)) { cout << "\n"; continue; }
@@ -975,6 +1113,7 @@ static void menuModulo5(Image& img) {
                 img = applyTransformToImage(img, M);
                 cout << "  Imagen rotada " << angle
                      << " grados alrededor de (" << cx << ", " << cy << ").\n";
+                showImage(img, "Rotacion  " + to_string((int)angle) + " grados (imagen completa)");
             } else {
                 vector<Point2D> poly = readPolygon();
                 if (poly.empty()) { cout << "\n"; continue; }
@@ -1001,6 +1140,7 @@ static void menuModulo5(Image& img) {
                     rotated[i] = applyMat(M, poly[i]);
                 drawPolygon(img, rotated, color);
                 cout << "  Forma rotada y redibujada sobre la imagen.\n";
+                showImage(img, "Rotacion de forma  " + to_string((int)angle) + " grados");
             }
 
         } else if (op == 3) {
@@ -1009,6 +1149,8 @@ static void menuModulo5(Image& img) {
             cout << "  Factores de escala (sx sy): "; cin >> sx >> sy;
             img = applyTransformToImage(img, makeScale(sx, sy));
             cout << "  Escala aplicada.\n";
+            showImage(img, "Escala  sx=" + to_string(sx).substr(0,4)
+                           + "  sy=" + to_string(sy).substr(0,4));
 
         } else {
             cout << "  [Error] Opcion invalida.\n";
@@ -1038,6 +1180,8 @@ static void menuModulo6(Image& img) {
             if ((int)poly.size() < 3) { cout << "  [Error] Minimo 3 puntos.\n\n"; continue; }
             Image crop = cropROI(img, poly);
             if (crop.width > 0) {
+                showImage(crop, "Recorte ROI  " + to_string(crop.width)
+                                + "x" + to_string(crop.height) + "px");
                 string fn; cout << "  Guardar recorte en archivo: "; cin >> fn;
                 savePGM(crop, fn);
             }
@@ -1049,10 +1193,12 @@ static void menuModulo6(Image& img) {
             Mat3 M = askTransformation();
             img = applyTransformToROI(img, poly, M);
             cout << "  Transformacion aplicada solo al ROI.\n";
+            showImage(img, "Transformacion de ROI");
 
         } else if (op == 3) {
             if (!ensureLoaded(img)) { cout << "\n"; continue; }
             detectFigures(img);
+            showFiguresOverlay(img);
 
         } else {
             cout << "  [Error] Opcion invalida.\n";
@@ -1069,6 +1215,10 @@ int main() {
          << "║   Procesador Geometrico de Imagenes      ║\n"
          << "║              C++17  —  from scratch      ║\n"
          << "╚══════════════════════════════════════════╝\n\n";
+
+    // Ventana OpenCV persistente (solo para visualizacion)
+    cv::namedWindow(WIN, cv::WINDOW_NORMAL);
+    cv::resizeWindow(WIN, 600, 600);
 
     Image img;
 
@@ -1092,7 +1242,7 @@ int main() {
 
         string input; cin >> input;
 
-        if      (input == "0")            { cout << "\n  Hasta luego.\n"; break; }
+        if      (input == "0")            { cout << "\n  Hasta luego.\n"; cv::destroyAllWindows(); break; }
         else if (input == "I" || input == "i") menuImagen(img);
         else if (input == "1")            menuModulo1();
         else if (input == "2")            menuModulo2(img);

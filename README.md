@@ -1,6 +1,6 @@
 # Geometric Image Processor
 
-A high-performance C++17 library for geometric image processing with zero external dependencies. This project implements core geometric algorithms and image manipulation techniques from scratch, using PGM (Portable Gray Map) as the primary image format.
+A high-performance C++17 library for geometric image processing. While the core geometric algorithms are implemented from scratch (no external libraries used for logic), this version uses **OpenCV** for enhanced image visualization and display.
 
 ## Features
 
@@ -10,14 +10,15 @@ A high-performance C++17 library for geometric image processing with zero extern
 - **Circles & Ellipses**: Midpoint circle and ellipse algorithms, circumscribed circles of triangles.
 - **Transformations**: 3x3 homogeneous transformation matrices (translation, rotation, scale) with inverse mapping and bilinear interpolation.
 - **Image Processing**: Edge detection (Sobel-like), connected-component analysis for figure detection, and ROI (Region of Interest) cropping/warping.
+- **Visualization**: OpenCV integration for displaying images directly from the application.
 - **I/O**: Custom PGM (P2 ASCII) loader and saver, including an ASCII art previewer.
 
 ## Compilation
 
-The project uses standard C++17 and can be compiled with `g++` or any modern C++ compiler.
+The project uses C++17 and requires **OpenCV 4** for visualization.
 
 ```bash
-g++ -std=c++17 -O2 -Wall -o geom main.cpp
+g++ -std=c++17 -O2 -Wall -o geom main.cpp $(pkg-config --cflags --libs opencv4)
 ```
 
 ## Usage
